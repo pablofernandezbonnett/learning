@@ -1,0 +1,9 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:${POSTGRES_PORT:5433}/inventory
+    username: inventory
+    password: local-inventory-only
+  flyway:
+    locations:
+      - classpath:db/migration
+      - classpath:db/local

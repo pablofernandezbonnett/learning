@@ -1,0 +1,10 @@
+# Exclude local build outputs and Gradle caches from the Docker build context.
+target
+build
+.gradle
+
+# Leave Git metadata, local environment files and IDE settings on the host.
+.git
+.env
+.env.*
+.idea

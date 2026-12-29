@@ -1,0 +1,50 @@
+# Give Compose a stable project name for its containers, network and volume.
+name: backend-engineering-lab
+
+services:
+  database:
+    # Use the same PostgreSQL version as the integration tests.
+    image: postgres:17.12
+    environment:
+      # Create the database and its user when PostgreSQL initialises an empty volume.
+      POSTGRES_DB: inventory
+      POSTGRES_USER: inventory
+      # Use a synthetic password for the local lab.
+      POSTGRES_PASSWORD: local-inventory-only
+    ports:
+      # Publish container port 5432 on the host loopback, using 5433 by default.
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      # Store PostgreSQL data outside the container so it survives replacement.
+      - inventory-data:/var/lib/postgresql/data
+    healthcheck:
+      # Check whether PostgreSQL is accepting TCP connections inside the container.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "inventory", "-d", "inventory"]
+      # Run the probe every two seconds and allow up to three seconds per attempt.
+      interval: 2s
+      timeout: 3s
+      # Mark the container unhealthy after 15 consecutive failures.
+      retries: 15
+
+  app:
+    # Build the application image using the Dockerfile in this directory.
+    build: .
+    environment:
+      # Enable the Spring profile that loads the synthetic inventory.
+      SPRING_PROFILES_ACTIVE: local
+      # Connect over the Compose network using the database service name and its internal port.
+      SPRING_DATASOURCE_URL: jdbc:postgresql://database:5432/inventory
+      # Match the credentials used to initialise the local database.
+      SPRING_DATASOURCE_USERNAME: inventory
+      SPRING_DATASOURCE_PASSWORD: local-inventory-only
+    ports:
+      # Publish the HTTP endpoint on the host loopback, using 8080 by default.
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+    depends_on:
+      # Wait for the database health check to pass before starting Spring Boot.
+      database:
+        condition: service_healthy
+
+volumes:
+  # Declare the named volume used by the database service.
+  inventory-data:
