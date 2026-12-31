@@ -126,6 +126,29 @@ counts orders. A single order can contribute many item rows. If 32
 collections are still unloaded and eligible for batching, you might see
 one order query plus two collection queries.
 
+### Compare Statements and Rows for the Same Orders
+
+Assume four known order IDs with 2, 0, 1, and 3 items respectively. All four
+orders are loaded into a fresh persistence context, their items are needed,
+and no cache serves those loads. For the batch path, assume Hibernate
+groups the four eligible collections into two batches of size two.
+
+```mermaid
+flowchart TD
+    A["Four orders with 2, 0, 1, and 3 items"]
+    A --> L["Lazy loading: 1 order query + 4 collection queries"]
+    A --> J["LEFT JOIN FETCH: 1 joined query"]
+    A --> B["Batch size 2: 1 order query + 2 collection queries"]
+    L --> LR["5 statements, 10 rows total"]
+    J --> JR["1 statement, 7 joined rows"]
+    B --> BR["3 statements, 10 rows total"]
+```
+
+The left join returns one row for the empty order and one row per item for
+the other orders. Separate loads return four order rows plus six item rows.
+Joined rows repeat order columns, so compare statement count and transferred
+data before choosing a fetch plan.
+
 For a paginated list, page the orders first and then fetch items by the page's
 IDs, or batch-load the lazy collections inside the service. Verify with a
 fresh persistence context and capture SQL through the point where the response

@@ -79,6 +79,37 @@ coordination, so cache outages or many distinct misses cannot overwhelm the
 database.
 [Redis lock guidance](https://redis.io/docs/latest/develop/clients/patterns/distributed-locks/)
 
+### When Two Instances Refresh the Same Key
+
+The menu has passed its freshness limit but can still be served stale.
+Instance A starts the refresh. Instance B serves the cached menu while A
+holds the lease. A slow database response can arrive after a newer refresh.
+
+```mermaid
+sequenceDiagram
+    participant A as Instance A
+    participant B as Instance B
+    participant C as Shared cache
+    participant D as Database
+    A->>C: Acquire refresh lease and recheck menu
+    A->>D: Load menu
+    B->>C: Read stale menu and try to acquire lease
+    C-->>B: Return stale menu and deny lease
+    Note over B: Serve stale within the allowed window
+    Note over A,C: A's lease expires before its load returns
+    B->>C: On another read, acquire new lease and recheck menu
+    B->>D: Load menu
+    D-->>B: Return version 12
+    B->>C: Publish version 12
+    D-->>A: Return delayed version 11
+    A->>C: Attempt to publish version 11
+    C-->>A: Reject older version
+```
+
+The version comparison and cache update must be atomic. Lease expiry
+allows recovery while the version check protects the entry from a late
+write.
+
 For a menu cached for five minutes, try an early refresh after four minutes
 and allow stale reads for at most 30 more seconds. Keep the entry available
 through the stale-serving window. This policy only selects a read path.

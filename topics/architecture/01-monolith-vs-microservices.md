@@ -62,6 +62,51 @@ caller needs a safe way to check or retry the outcome.
 The new deployment boundary helps only if inventory changes no longer require
 direct writes to order tables or coordinated releases for routine changes.
 
+### Follow the Reservation Across the Boundary
+
+In this monolith, the modules share a database transaction. Inventory owns
+the stock update and Orders owns the order update. Both writes commit together.
+
+```mermaid
+sequenceDiagram
+    box One application process
+        participant O as Orders module
+        participant I as Inventory module
+    end
+    participant D as Shared database
+    O->>D: Begin checkout transaction
+    O->>I: Reserve stock in-process
+    I->>D: Claim stock and write reservation
+    I-->>O: Reservation ready to commit
+    O->>D: Save confirmed order and commit both writes
+```
+
+After extraction, each service commits its own writes. Suppose Inventory
+commits the reservation but the reply is lost. Orders stays pending and
+retries with the same reservation ID. Inventory returns the recorded outcome
+without claiming stock again. The reservation and its outcome are stored in
+the same Inventory transaction.
+
+```mermaid
+sequenceDiagram
+    participant O as Orders service
+    participant OD as Orders database
+    participant I as Inventory service
+    participant ID as Inventory database
+    O->>OD: Save pending order and reservation ID
+    O->>I: Reserve stock with reservation ID
+    I->>ID: Commit reservation and outcome
+    Note over O,I: Reply is lost and Orders times out
+    O->>I: Retry with the same reservation ID
+    I->>ID: Read the recorded outcome
+    I-->>O: Return existing reservation
+    O->>OD: Confirm order
+```
+
+Persist the reservation ID before the first call so recovery after an Orders
+restart can resume the same operation. Set a deadline for pending orders
+and define how Inventory releases reservations that cannot be used.
+
 ## Extract Without Losing the Boundary
 
 1. Define the capability and its owner inside the current application. Keep
