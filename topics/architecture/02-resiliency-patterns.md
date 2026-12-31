@@ -81,6 +81,29 @@ when the request deadline or dependency capacity is exhausted. Do not retry
 validation failures or business rejections. Watch retry volume alongside
 dependency errors; a rising retry rate can make recovery harder.
 
+### See How Jitter Spreads Retries
+
+Three clients hit the same temporary failure at 0 ms. They use a 300 ms
+request deadline and reserve at least 100 ms for another attempt. The times
+below are illustrative. The last retry can start at 200 ms.
+
+```mermaid
+flowchart TB
+    S["0 ms: clients A, B, and C fail together"]
+    S --> N["Fixed delay"]
+    N --> N1["100 ms: A, B, and C retry together"]
+    N1 --> N2["200 ms: if all fail again, all retry together"]
+    S --> J["Backoff with jitter"]
+    J --> J1["80 ms: A retries"]
+    J1 --> J2["110 ms: B retries"]
+    J2 --> J3["150 ms: C retries"]
+    J3 --> J4["If a later attempt would start after 200 ms, skip it"]
+```
+
+Jitter spreads the arrival times. Backoff increases the delay between
+attempts. Check the remaining budget before starting each retry, and track
+retry attempts alongside dependency latency and errors.
+
 At system capacity limits, reject or delay less important new work instead
 of accepting work that will time out later. [Capacity planning and load
 shedding](../sre/05-capacity-planning-and-load-shedding.md) covers that

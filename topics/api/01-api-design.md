@@ -119,6 +119,26 @@ A cursor does not freeze live data. Decide whether later pages show the latest
 items or a saved snapshot. A snapshot gives more stable pages but needs stored
 state and expiry.
 
+#### One insert between page requests
+
+Orders are sorted by descending ID. The page size is two, and order 106
+arrives after the client reads the first page. Each branch shows a different
+way to fetch the second page from the same updated list.
+
+```mermaid
+flowchart TD
+    A["Initial order: 105, 104, 103, 102"] --> B["Page 1 returns 105, 104"]
+    B --> C["Insert 106 at the front: 106, 105, 104, 103, 102"]
+    C --> D["Offset 2 skips 106 and 105"]
+    C --> E["Cursor after 104 resumes at IDs below 104"]
+    D --> F["Page 2 returns 104, 103. Order 104 repeats."]
+    E --> G["Page 2 returns 103, 102"]
+```
+
+The opaque cursor in the API represents the last sort key, 104 in this
+example. Order 106 is ahead of that cursor. A fresh first-page request can
+show it. Keep the same filters and sort order across pages.
+
 Cache only when a slightly old answer is acceptable and the cache cannot mix
 data between callers. Use conditional requests or compression when transfer
 cost warrants them; see [HTTP caching](./09-http-caching-etag-and-compression.md).
@@ -194,6 +214,95 @@ The response means the work was accepted, not that the business action has
 finished. Define the possible states and how the caller learns the final
 outcome. For an appointment booking, return confirmed success only after the
 guarded write claims the slot; send reminders later.
+
+### Example: Export Orders in the Background
+
+The API durably creates an export job before returning `202 Accepted`. A
+worker claims pending jobs. The client follows `Location` and reads the
+status with bounded polling. Each status read checks that the caller can
+access the job. If the initial response is lost, repeating the request with
+the same idempotency key and input returns the same job location.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as Export API
+    participant J as Job store
+    participant W as Worker
+    C->>A: POST /exports with Idempotency-Key
+    A->>J: Save PENDING job and key together
+    A-->>C: 202 Accepted with Location /exports/e42
+    C->>A: GET /exports/e42
+    A-->>C: 200 OK with PENDING
+    W->>J: Claim job and set RUNNING
+    alt File is ready
+        W->>J: Save SUCCEEDED and download URL
+    else Export fails permanently
+        W->>J: Save FAILED and error code
+    end
+    C->>A: GET /exports/e42
+    A-->>C: 200 OK with terminal job status
+```
+
+The [OpenAPI](https://spec.openapis.org/oas/v3.1.2.html) excerpt describes the
+request and success responses for both endpoints. Authentication and HTTP
+error responses are omitted from the excerpt. A successful status read can
+return a job whose state is `FAILED`.
+
+```yaml
+openapi: 3.1.2
+info:
+  title: Order exports
+  version: 1.0.0
+paths:
+  /exports:
+    post:
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [format]
+              properties:
+                format: { const: csv }
+      responses:
+        '202':
+          description: Export job accepted
+          headers:
+            Location:
+              required: true
+              schema: { type: string, format: uri-reference }
+  /exports/{exportId}:
+    get:
+      parameters:
+        - name: exportId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Current export status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state]
+                properties:
+                  state:
+                    enum: [PENDING, RUNNING, SUCCEEDED, FAILED]
+                  downloadUrl: { type: string, format: uri-reference }
+                  errorCode: { type: string }
+```
+
+Check that a repeat with the same input returns the original location, a
+successful job exposes its download URL, and a failed job exposes a stable
+error code. Check that a different caller cannot read the job.
 
 ## 6. Protect Each Operation
 
