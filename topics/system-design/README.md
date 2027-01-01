@@ -10,6 +10,7 @@ important promises under normal use, load, failure, and change.
 
 ## Practice and Examples
 
+- [DesignGurus reading map](./design-gurus-reading-map.md) links public resources and production cases to the topics in this repository.
 - [Production engineering reads](./production-engineering-reads.md) pairs ten engineering blogs with articles and design questions.
 - [Design drills](./system-design-drills.md): practice decisions under timeouts, duplicate delivery, contention, and read load.
 - [Username availability at signup](./username-availability.md): give fast feedback and handle two people claiming the same name.

@@ -59,6 +59,27 @@ shard key. A tenant-based split may help when traffic is spread across tenants;
 one very busy tenant can still overload a shard. Decide how cross-tenant
 reports and live rebalancing will work before committing to that split.
 
+## Choose an ID Allocation Policy
+
+A single order database can allocate IDs from a sequence. If writers
+need to create objects before connecting to that database, give them a
+way to allocate locally. Make uniqueness and ordering separate decisions.
+
+| Need | Start with | Cost to check |
+| --- | --- | --- |
+| Compact integer keys with one database allocator | Sequence or identity column | Gaps are normal. Allocation order can differ from commit order. |
+| Local allocation with no timestamp in the ID | Random UUID v4 | Compared with sequential IDs, random insert positions can reduce locality in an ordered index. |
+| Local allocation with time as an index prefix | UUID v7 | Exposes a timestamp. Clock skew and same-millisecond allocation make it unsuitable as a global commit order. |
+| Compact distributed integers | Snowflake-style IDs or durable range allocation | Snowflake-style generators need distinct worker IDs and a rollback policy for clocks. Range allocators need disjoint durable allocations and can leave gaps. |
+
+A practical check for sharded order creation is to generate IDs on two
+writers in the same millisecond, restart one writer, and verify that
+their IDs stay unique. Test pagination separately using the ordering it
+actually promises. [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562.html) ·
+[DesignGurus on Snowflake-style IDs](https://www.designgurus.io/course-play/grokking-scalable-systems-for-interviews/doc/how-do-snowflakestyle-ids-work-timestamp-worker-sequence-and-what-problems-do-they-solve)
+
+[Practise choosing an allocator](../../labs/sql-query-review/query-and-id-exercises.md#3-choose-an-id-allocator-as-order-ingestion-grows).
+
 ## Verify the Result
 
 Repeat the same workload after the change. Compare latency, throughput,

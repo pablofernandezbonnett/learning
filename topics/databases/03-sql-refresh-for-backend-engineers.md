@@ -35,6 +35,50 @@ lines and two payment attempts can produce six rows. A later `SUM` or `COUNT`
 may then overstate the business value. Aggregate each one-to-many side first,
 or query it separately when that is clearer.
 
+## Find Rows Without a Known Match
+
+Suppose customers 10, 20, and 30 exist, and orders reference customer 10
+and one unknown customer (`NULL`). With a non-null customer primary key,
+`c.id NOT IN (SELECT customer_id FROM orders)` yields false for 10 and
+unknown for 20 and 30. A `WHERE` clause retains only true, so this returns
+no rows. Use a correlated check for a matching order.
+
+```sql
+SELECT c.id
+FROM customers AS c
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM orders AS o
+    WHERE o.customer_id = c.id
+)
+ORDER BY c.id;
+```
+
+This returns 20 and 30. Decide separately how to report orders with unknown
+customer IDs. [PostgreSQL subquery expressions](https://www.postgresql.org/docs/current/functions-subquery.html)
+
+[Practise the absence check](../../labs/sql-query-review/query-and-id-exercises.md#1-find-customers-without-a-matched-order).
+
+## Filter an Expression by Giving It a Name First
+
+In PostgreSQL, a `SELECT` output alias is available to a same-level
+`ORDER BY`, but a same-level `WHERE` resolves input columns. Name the
+expression in a CTE or derived table when you want to filter by that name.
+
+```sql
+WITH line_totals AS (
+    SELECT id, unit_price * quantity AS line_total
+    FROM order_lines
+)
+SELECT id, line_total
+FROM line_totals
+WHERE line_total > 100
+ORDER BY line_total DESC, id;
+```
+
+This explains name visibility. Use the query plan to see the engine's
+physical execution order. [PostgreSQL SELECT](https://www.postgresql.org/docs/current/sql-select.html)
+
 ## Group at the Intended Level
 
 `GROUP BY` collapses rows into groups. Aggregates such as `COUNT` and `SUM`

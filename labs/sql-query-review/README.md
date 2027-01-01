@@ -2,6 +2,9 @@
 
 Use this after [query optimization](../../topics/databases/08-query-optimization.md). Create your own small PostgreSQL dataset: customers, orders, and order items across several tenants. Include enough rows that a plan choice is visible. The exercise is to explain the plan before and after each change, not to guess which index is best.
 
+[Worked exercises](./query-and-id-exercises.md) cover nulls in absence checks,
+ties in cursor pagination, and distributed ID allocation.
+
 ## Tasks
 
 1. Query the newest 50 paid orders for one tenant. Capture `EXPLAIN (ANALYZE, BUFFERS)` and identify filtering, sorting, row estimates, and actual work.
