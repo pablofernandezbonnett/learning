@@ -335,22 +335,34 @@ You do need to understand this failure:
 
 ## 6. Concurrent Collections
 
-Do not put normal collections behind many threads and hope for the best.
+Start with ownership. An `ArrayList`, `HashMap`, or `ArrayDeque` works
+for state owned by one request or worker. When multiple threads must
+observe the same state, publish an immutable snapshot safely, protect
+every access with the same lock, or choose a concurrent collection with
+the operations you need. A `volatile` reference can publish a complete
+immutable snapshot. Atomic updates or locking are needed when multiple
+writers derive the next snapshot from the previous one.
 
-Use the collection that matches the access pattern.
+| Shared workload | Collection | Contract to check |
+| --- | --- | --- |
+| Lookup and updates by key | `ConcurrentHashMap` | No null keys or values. Use `putIfAbsent`, `compute` or `merge` for a compound update on one key. |
+| Membership with concurrent updates | `ConcurrentHashMap.newKeySet()` | Use the result of `add` to know whether you inserted a new member. |
+| Sorted keys and ranges | `ConcurrentSkipListMap`, `ConcurrentSkipListSet` | Expected O(log n) core operations. Concurrent range traversal is a live view of changing state. |
+| Frequent traversal, rare changes | `CopyOnWriteArrayList` | Iterators see the backing array as it was at creation. A write that changes contents generally copies O(n) references. Consider it for a small listener list. |
+| FIFO or deque access with immediate return | `ConcurrentLinkedQueue`, `ConcurrentLinkedDeque` | Thread-safe, unbounded. For the queue, `size()` traverses entries and cannot enforce capacity. |
+| FIFO with a known buffer limit | `ArrayBlockingQueue`, or `LinkedBlockingQueue` with explicit capacity | Supports waiting for space or work. `LinkedBlockingQueue()` without a limit uses `Integer.MAX_VALUE`. |
+| Handoff with zero backlog | `SynchronousQueue` | Each transfer pairs a producer and a consumer. It has zero internal capacity. |
+| Priority or waiting until due | `PriorityBlockingQueue`, `DelayQueue` | Both are unbounded. `DelayQueue.take()` waits until a head element becomes eligible. |
 
-- `ConcurrentHashMap`: shared map with concurrent reads and writes
-- `CopyOnWriteArrayList`: many reads, rare writes
-- `ConcurrentLinkedQueue`: non-blocking FIFO queue across threads
-- `ConcurrentLinkedDeque`: non-blocking deque, useful for stack-like or queue-like access
-- `BlockingQueue`: producer-consumer handoff where threads may need to wait
-- `PriorityBlockingQueue`: concurrent priority queue when removal should follow priority, not arrival order
-
-Useful correction:
-
-- `ArrayDeque`, `LinkedList`, and `PriorityQueue` are not thread-safe
-- `BlockingQueue` is not just "a thread-safe queue"; it also gives waiting semantics, which is useful for producer-consumer work
-- `PriorityBlockingQueue` gives concurrent priority ordering, but it is not a bounded backpressure mechanism by itself
+A weakly consistent iterator, such as one from `ConcurrentHashMap`,
+can run while writes occur and may see some of them. It gives no
+point-in-time view of the entire collection. `Collections.synchronizedMap`
+serializes operations on the wrapper. When iterating its views or composing
+a check and update, hold the wrapper's monitor through the whole sequence,
+and keep the backing map private. Fail-fast iterators on collections such as
+`ArrayList` are for detecting bugs on a best-effort basis.
+[Java 25 concurrent collections](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html)
+[Java 25 Collections wrappers](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html)
 
 Smallest code example:
 
@@ -392,7 +404,7 @@ public final class SessionStore {
 
 Important nuance:
 
-> a concurrent collection protects its own operations, not your whole business workflow
+> A collection's thread-safety guarantees apply to the operations it documents.
 
 Even with a concurrent map, two threads can read the same count and overwrite
 each other's increment.
@@ -445,6 +457,82 @@ Read the reference once to see both counts from the same snapshot.
 side effects such as a database insert outside the function. A shared
 inventory across service replicas needs a [database boundary](./05-concurrency-in-production.md#5-local-locks-are-not-global-correctness).
 See the [Java 25 AtomicReference API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html).
+
+The same ownership rule applies to values. A `ConcurrentHashMap<K, List<V>>`
+with `ArrayList` values still needs a policy for list updates. Give each list
+one owner, use its own thread-safe operations, or replace it with an
+unmodifiable snapshot in a per-key computation. Capture a snapshot under
+the same lock as the writes when several keys must agree at one instant.
+
+### Hand off work with a capacity limit
+
+```mermaid
+flowchart LR
+    P["Producer"] --> A{"offer before timeout"}
+    A -->|Accepted| Q["Bounded FIFO buffer"]
+    A -->|Full at timeout| R["Return busy"]
+    Q -->|take| W["Worker"]
+```
+
+The following queue allows 64 pending export IDs. The producer gives
+admission up to 20 ms, then gets `false` if no slot opens. The worker waits
+for an item with `take`. Both calls can be interrupted. Let the owning
+loop handle cancellation or restore the interrupt flag if it catches the
+exception and exits without propagating it.
+
+```java
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+final class ExportBuffer {
+    private final BlockingQueue<String> pending = new ArrayBlockingQueue<>(64);
+
+    boolean submit(String exportId) throws InterruptedException {
+        return pending.offer(exportId, 20, TimeUnit.MILLISECONDS);
+    }
+
+    String next() throws InterruptedException {
+        return pending.take();
+    }
+}
+```
+
+```kotlin
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.BlockingQueue
+import java.util.concurrent.TimeUnit
+
+class ExportBuffer {
+    private val pending: BlockingQueue<String> = ArrayBlockingQueue(64)
+
+    fun submit(exportId: String): Boolean =
+        pending.offer(exportId, 20, TimeUnit.MILLISECONDS)
+
+    fun next(): String = pending.take()
+}
+```
+
+On a bounded queue, plain `offer` gives an immediate admission decision,
+`put` waits for space, and the timed overload gives the wait a budget.
+On the consumer side, `poll` can return null immediately, timed `poll`
+waits for an item up to the specified timeout, and `take` waits for work.
+Publish a fully built job before enqueueing it. Writes made before enqueue
+are visible to the thread that removes or accesses that job through the
+queue. Later mutation needs its own coordination. Manage worker shutdown
+separately, for example by interrupting a worker waiting in `take` and
+choosing whether to drain pending work first. [Java 25 BlockingQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingQueue.html)
+
+The 64 slots bound pending jobs per process. Bound in-flight work with
+worker count or permits. FIFO defines removal order. With two workers,
+job B can finish before job A. For per-customer ordering, route by
+customer ID and execute each customer's jobs serially. Virtual threads
+make waiting cheaper, while downstream connection limits and the need
+for admission control still apply. For work that must survive process
+failure or move across replicas, design with durable storage or a
+broker and handle retries and duplicate delivery.
+[Admission control](./05-concurrency-in-production.md#4-admission-control-beats-silent-queue-growth)
+[Message brokers and delivery](../api/02-message-brokers-and-delivery-semantics.md)
 
 ---
 

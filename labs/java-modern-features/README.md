@@ -22,3 +22,13 @@ A request calls stock, price, and fraud services. Give the whole request a deadl
 **Guide:** start the independent calls, wait only until the shared deadline, cancel or abandon unfinished work according to the client contract, and release permits. Virtual threads reduce the cost of waiting; they do not create more downstream capacity or extend the deadline.
 
 Check one slow dependency, a saturated dependency, cancellation, and a response that arrives after the deadline. Avoid treating a synthetic thread count as proof of production capacity.
+
+## Collection selection and bounded queues
+
+Use the [Java 25 collection exercises](./collections-exercises.md) to practise
+choosing a map and handling queue saturation. The exercises include executable
+solutions and checks.
+
+The [Java 25 system data structure exercises](./system-data-structure-exercises.md)
+extend the same practice to reverse dependency indexes, tries, circular
+buffers, and bitmaps.

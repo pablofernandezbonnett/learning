@@ -15,7 +15,7 @@ Working style:
 
 - explain runtime behavior before language trivia
 - keep concurrency tied to real backend failure modes instead of academic examples
-- prefer the Java `17-21` baseline that is most useful in current backend work
+- use Java `25` LTS as the reference for this refresh
 - treat records, sealed types, pattern matching, and virtual threads as the modern stable baseline to reopen first
 - treat Java as the main example language for JVM refresh material, using Kotlin comparison only when it clarifies transfer or tradeoff
 
@@ -28,7 +28,7 @@ Working style:
 5. [08-java-backend-engineering-cheatsheet.md](./08-java-backend-engineering-cheatsheet.md): practical Java backend judgment for clean code, side effects, performance, concurrency, scalability, and distributed-system hints
 6. [05-concurrency-in-production.md](./05-concurrency-in-production.md): pool saturation, admission control, request budgets, and when local locks stop being enough
 7. [Concurrent source aggregation](./09-concurrent-source-aggregation.md) applies fan-out, cancellation, partial results, and idempotent writes in one workflow.
-8. [07-java-collections-and-modeling-cheatsheet.md](./07-java-collections-and-modeling-cheatsheet.md): `HashMap` vs `ArrayList`, `Set`, `Queue`, `Deque`, `int` vs `Integer`, immutable boundaries, and why `BigDecimal` matters
+8. [Collections and modeling](./07-java-collections-and-modeling-cheatsheet.md) covers arrays, lists, maps, sets, trees, heaps, queues, stacks, and immutable boundaries.
 9. [04-modern-java-21-plus-notes.md](./04-modern-java-21-plus-notes.md): structured concurrency, scoped values, and newer post-21 awareness
 
 ## Working Loop
@@ -87,14 +87,15 @@ Why:
 
 ## Judgment Companion
 
-Use [07-java-collections-and-modeling-cheatsheet.md](./07-java-collections-and-modeling-cheatsheet.md)
-when the gap is not JVM internals but day-to-day engineering judgment:
+Start with the [collection selection table](./07-java-collections-and-modeling-cheatsheet.md#1-strong-defaults-worth-remembering)
+to choose by lookup, order, update cost, and ownership. Then use
+[concurrent collections](./02-java-concurrency-and-jmm.md#6-concurrent-collections)
+to review atomic updates, iteration under writes, and bounded handoff.
+For practice, connect those decisions to
+[algorithm drills](../algorithms/README.md) and
+[production concurrency](./05-concurrency-in-production.md).
 
-- which collection shape fits the access pattern
-- why `LinkedList` is rarely the default
-- when `int` is better than `Integer`
-- why APIs should usually return `List` rather than `ArrayList`
-- why money code reaches for `BigDecimal`
+[Data structures for system design](./10-data-structures-for-system-design.md) covers graphs, tries, circular buffers, and bitmaps.
 
 Use [08-java-backend-engineering-cheatsheet.md](./08-java-backend-engineering-cheatsheet.md)
 when the gap is broader and you want the typical senior-backend refresh:
@@ -125,4 +126,4 @@ That is where the Java refresh reconnects to:
 
 - prefer depth on a few high-value topics over shallow coverage of everything
 - memory, profiling, concurrency, and modern language features give the highest return
-- keep the baseline practical: Java `17-21`
+- use Java `25` LTS for the collections and concurrency review

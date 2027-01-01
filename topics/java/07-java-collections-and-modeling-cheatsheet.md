@@ -1,32 +1,24 @@
 # Java Collections and Modeling Cheat Sheet
 
-Use this note when the question is not "what is the API?" but "what is the
-right default in normal backend code?"
+Start with the operation that must work well and the rule the data must
+preserve. A checkout keeps line order in a list, looks up products by ID in a
+map, and checks allowed roles in a set. The same choices apply in other
+languages. Pick the implementation after you know whether the state has
+one owner, is shared by threads, or must survive a restart.
 
-This is the level that matters in reviews and day-to-day design:
-
-- which collection shape matches the access pattern
-- when mutability is a bug magnet
-- when wrapper types are required
-- why `BigDecimal` exists in money code
-
-Shortest rule:
-
-- choose by access pattern and correctness need, not by habit
-- return interfaces, not concrete mutable implementation types
-- keep mutability narrow
-
----
+The examples use Java **25 LTS** and Kotlin on the JVM. For shared state,
+see [Concurrent collections](./02-java-concurrency-and-jmm.md#6-concurrent-collections).
+[Oracle Java SE support roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html)
 
 ## 1. Strong Defaults Worth Remembering
 
-- prefer `List`, `Set`, and `Map` in method signatures, not `ArrayList`, `HashSet`, or `HashMap`
+- expose the interface that carries the operations callers need, such as `List`, `Set`, `Map`, or `NavigableMap`
 - prefer `ArrayList` over `LinkedList` for normal list work
 - prefer `HashMap` when the real need is lookup by key
 - prefer `HashSet` when the real need is uniqueness or membership checks
 - prefer `ArrayDeque` for stack or queue behavior
 - prefer `int` over `Integer` unless `null`, generics, or frameworks require the wrapper
-- prefer immutable snapshots at API boundaries with `List.copyOf`, `Set.copyOf`, and `Map.copyOf`
+- prefer unmodifiable structural snapshots at API boundaries with `List.copyOf`, `Set.copyOf`, and `Map.copyOf`
 - prefer `BigDecimal` for money amounts and other exact decimal business values
 
 If you remember only one sentence:
@@ -35,6 +27,53 @@ If you remember only one sentence:
 > else's problem only when it truly must be shared.
 
 ---
+
+| When the workload needs | Start with | Cost or constraint to remember |
+| --- | --- | --- |
+| Fixed-size indexed storage or lots of primitive values | `int[]`, `byte[]`, `T[]` | Index access O(1). Changing length requires a new array. |
+| Growing sequence and frequent indexed reads | `ArrayList` | Index access O(1), append amortized O(1), middle insert or removal O(n). |
+| Lookup by key or membership | `HashMap`, `HashSet` | Basic lookup and update typically O(1) with well-distributed hashes. Iteration order is unspecified. |
+| Stable order of arrival | `LinkedHashMap`, `LinkedHashSet` | Maintains insertion order by default, with extra links per entry. |
+| Sorted keys, neighbors or key ranges | `TreeMap`, `TreeSet` | Lookup, insertion and removal O(log n). Comparator defines key equality for the collection. |
+| FIFO, LIFO or both ends | `ArrayDeque` | Most end operations amortized O(1). Searching by value is O(n). |
+| Repeatedly take the best item | `PriorityQueue` | `peek` O(1), `offer` and `poll` O(log n), search or removal by value O(n). |
+| Enum keys or enum membership | `EnumMap`, `EnumSet` | Compact for a single enum type. Iterates in enum declaration order. |
+| Dense nonnegative integer membership or flags | `BitSet` | Compact when indices cluster. A high index can grow the backing storage even if few bits are set. |
+
+Amortized O(1) means the total for a long run of operations grows linearly.
+A single append may still copy the backing array as it grows.
+[Java 25 Collections Framework](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/package-summary.html)
+
+### Arrays and resizable lists
+
+Use `byte[]` for a binary payload and `long[]` for a fixed block of counters
+when storing primitives directly matters. `List<Long>` stores boxed values.
+Use `ArrayList` for a variable number of items with frequent scans and
+indexed reads. Its size is the number of elements. Its capacity is the
+space reserved for them. A capacity estimate can reduce copying on append.
+Shifting to insert or remove near the front still costs O(n).
+
+```java
+int[] samples = {12, 18};
+int[] independent = Arrays.copyOf(samples, samples.length);
+var orderIds = new ArrayList<String>(32); // size is 0
+orderIds.add("order-1");
+```
+
+```kotlin
+val samples = intArrayOf(12, 18)
+val independent = samples.copyOf()
+val orderIds = ArrayList<String>(32) // size is 0
+orderIds.add("order-1")
+```
+
+`Arrays.asList(objectArray)` is a fixed-size, array-backed view. `set`
+writes through, and insertion and removal are unsupported. With `int[]`,
+`Arrays.asList` produces a one-element list containing the array. Use
+`Arrays.equals` to compare the contents of one-dimensional arrays and
+`Arrays.deepEquals` for nested object arrays. Kotlin uses `contentEquals`
+and `contentDeepEquals`.
+[Java 25 Arrays](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html)
 
 ## 2. Bad Mental Model vs Better Mental Model
 
@@ -91,10 +130,60 @@ Short rule:
 > If you keep searching a list to find one item by ID, the data probably wants a
 > map.
 
-Useful related defaults:
+### Hashing, encounter order and sorted keys
 
-- use `LinkedHashMap` when stable insertion order matters
-- use `TreeMap` when sorted keys or range-style navigation matter
+- **`HashMap`.** A key's hash selects a bucket and `equals` identifies the
+  matching key among collisions. Equal keys must have equal hashes. Use
+  keys whose identity stays stable while stored, such as an immutable
+  order ID. A record containing a mutable list can still be a bad key.
+  Iteration costs O(size + capacity), so avoid grossly oversizing a map
+  you scan frequently. `HashMap` permits a null key and null values.
+  If you allow null values, use `containsKey` to distinguish a missing
+  entry from one mapped to null. [Java 25 HashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/HashMap.html)
+- **`LinkedHashMap`.** Maintains insertion order by default, including
+  when `put` updates an existing entry. Iteration costs O(size). Good for
+  stable response grouping and first-seen deduplication. Access-order mode
+  moves accessed entries toward the most-recent end, so even a `get` can
+  modify the iteration order. A local LRU cache can use this order with an
+  explicit eviction rule. Also decide capacity, ownership, and expiry if
+  needed. [Java 25 LinkedHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/LinkedHashMap.html)
+- **`TreeMap`.** A balanced search tree keeps keys sorted as writes happen.
+  Use `NavigableMap` when callers need range or neighbor operations.
+  `floorEntry` finds the greatest key at or below a bound, and
+  `ceilingEntry` finds the smallest key at or above it. They may return
+  null. `subMap` returns a live range view. Two keys whose comparison
+  returns zero occupy the same slot. Keep the ordering consistent with
+  `equals`, and add a stable tie-breaker when the primary sort key alone
+  would merge distinct records. [Java 25 TreeMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html)
+
+For pricing tiers, find the last threshold that applies at 75 units. To
+inspect thresholds in a range, state which endpoints are included.
+
+```java
+NavigableMap<Integer, String> tiers = new TreeMap<>();
+tiers.put(1, "standard");
+tiers.put(50, "volume");
+tiers.put(100, "wholesale");
+
+var tier = tiers.floorEntry(75); // 50=volume
+var window = tiers.subMap(50, true, 100, false); // [50, 100)
+```
+
+```kotlin
+val tiers: java.util.NavigableMap<Int, String> = java.util.TreeMap()
+tiers[1] = "standard"
+tiers[50] = "volume"
+tiers[100] = "wholesale"
+
+val tier = tiers.floorEntry(75) // 50=volume
+val window = tiers.subMap(50, true, 100, false) // [50, 100)
+```
+
+If you only need sorted output once, sort a snapshot when producing it.
+Keep a tree index when updates and range queries both happen repeatedly.
+If multiple replicas need this index over durable data, design the range
+query and index in the owning datastore.
+[Query optimization](../databases/08-query-optimization.md)
 
 ---
 
@@ -126,7 +215,13 @@ Common defaults:
 
 - `HashSet` for membership and uniqueness
 - `LinkedHashSet` when insertion order matters too
-- `TreeSet` when sorted uniqueness matters
+- `TreeSet` when sorted uniqueness matters. Its comparator decides whether
+  two elements count as duplicates, just as it does for `TreeMap` keys.
+
+A set can deduplicate within a batch or process. For webhook IDs that must
+survive restarts and be unique across replicas, enforce uniqueness at the
+write boundary, for example with a database unique constraint.
+[Idempotency and transaction safety](../databases/01-idempotency-and-transaction-safety.md)
 
 ---
 
@@ -134,7 +229,8 @@ Common defaults:
 
 Use the abstraction that matches the behavior:
 
-- `Queue`: first-in-first-out processing
+- `Queue`: process the head under the implementation's ordering rule.
+  `ArrayDeque` used as a queue gives FIFO, first in, first out.
 - `Deque`: add and remove at both ends
 - stack behavior: usually model with `Deque`, not with legacy `Stack`
 
@@ -145,37 +241,49 @@ Good backend fits:
 - breadth-first traversal -> `Queue`
 - depth-first traversal or expression parsing -> `Deque` used as a stack
 
-Strong default:
+| Operation | On a queue | On a stack backed by `Deque` |
+| --- | --- | --- |
+| Insert | `offer` returns false if capacity prevents insertion, while `add` throws | `push` adds at the front |
+| Take | `poll` returns null if empty, while `remove()` throws | `pop` removes from the front and throws if empty, while `pollFirst` returns null |
+| Inspect without removal | `peek` returns null if empty, while `element` throws | `peek` inspects the front and returns null if empty |
 
 ```java
 Deque<String> stack = new ArrayDeque<>();
+stack.push("first");
+stack.push("second");
+var newest = stack.pop(); // second
+
 Queue<String> queue = new ArrayDeque<>();
+queue.offer("first");
+queue.offer("second");
+var oldest = queue.poll(); // first
 ```
 
 ```kotlin
 val stack = ArrayDeque<String>()
+stack.addFirst("first")
+stack.addFirst("second")
+val newest = stack.removeFirst() // second
+
 val queue = ArrayDeque<String>()
+queue.addLast("first")
+queue.addLast("second")
+val oldest = queue.removeFirstOrNull() // first
 ```
 
-Why `ArrayDeque` is the usual default:
-
-- simple
-- fast for queue and stack operations
-- avoids the old `Stack` class shape
-
-Short rule:
-
-> In modern Java, "stack" usually means `Deque` with `push`, `pop`, and `peek`,
-> not `java.util.Stack`.
-
----
+Java's `ArrayDeque` rejects null elements, grows as needed and expects
+single-owner access or external synchronization. Use it for local buffering
+and stack behavior in place of legacy `Stack`. A growth policy or the
+queue's initial capacity does not impose a maximum.
+[Java 25 Queue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Queue.html)
+[Java 25 ArrayDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html)
 
 ### Read Both Ends of an Ordered Collection
 
 A list of job IDs has a defined encounter order. Use the operations that
-name the end you need. The reverse-order view reflects changes to the source.
-Here the list is nonempty. If an empty list is valid, handle that case before
-calling either endpoint method.
+name the end you need. `reversed()` returns a view with the encounter order
+inverted. With this `ArrayList`, updating the view writes through to the
+source. Handle empty lists before calling either endpoint method.
 
 ```java
 var jobs = new ArrayList<>(List.of("job-1", "job-2", "job-3"));
@@ -253,44 +361,50 @@ Short rule:
 
 ## 7. Trees, Heaps, Queues, and Stacks In Plain English
 
-You do not need deep algorithms theory to use these well.
-You need the reuse rule.
+A domain tree stores parent-child relationships, such as categories and
+subcategories. Model the children explicitly and choose breadth-first
+traversal with a FIFO queue for level order, or depth-first traversal with
+a stack to follow a branch first. When a node can have multiple parents or
+links can form cycles, model a graph, typically with a map from node ID to
+its neighbors. Track visited nodes with a set when traversal can revisit
+them. A `TreeMap` uses a tree internally to index sorted keys. An index by
+category ID can live alongside the domain tree.
 
-Use a tree-shaped structure when:
+A heap keeps the next item at the head according to its comparator. With
+`PriorityQueue`, that is the smallest item by default. Poll to get
+priority order. Iteration can visit items in a different order. Define an
+explicit tie-breaker when simultaneous jobs need deterministic ordering.
+Keep fields used for comparison stable while an entry is queued. To
+change priority, remove and reinsert the entry or use an indexed design
+if reprioritization is frequent.
 
-- sorted order matters
-- range queries matter
-- hierarchy is the real domain shape
+```java
+record Retry(long dueAt, long sequence, String id) {}
+var retries = new PriorityQueue<>(
+    Comparator.comparingLong(Retry::dueAt).thenComparingLong(Retry::sequence));
+retries.offer(new Retry(200, 0, "later"));
+retries.offer(new Retry(100, 1, "first"));
+retries.offer(new Retry(100, 2, "second"));
+var next = retries.poll(); // first
+```
 
-Common backend examples:
+```kotlin
+data class Retry(val dueAt: Long, val sequence: Long, val id: String)
+val retries = java.util.PriorityQueue(compareBy(Retry::dueAt, Retry::sequence))
+retries.offer(Retry(200, 0, "later"))
+retries.offer(Retry(100, 1, "first"))
+retries.offer(Retry(100, 2, "second"))
+val next = retries.poll() // first
+```
 
-- `TreeMap` for sorted keys
-- category hierarchy as an explicit tree in domain code
-
-Use a heap / `PriorityQueue` when:
-
-- you repeatedly need the next highest or lowest priority item
-- full sorting all items every time would be wasteful
-
-Common backend examples:
-
-- top `k` most frequent items
-- next retry due soonest
-- highest-priority job next
-
-Use a queue when:
-
-- fairness or arrival order matters
-- work should be processed in FIFO order
-
-Use stack behavior when:
-
-- the newest nested context should be processed first
-- parsing or backtracking needs last-in-first-out behavior
-
-The practical rule is:
-
-> choose by retrieval rule, not by class name familiarity.
+This example selects the next retry. To run only when due, inspect the head
+and check the clock before polling, or use a local scheduled executor or a
+`DelayQueue` for waiting. Retry schedules that must survive process failure
+need durable storage. For a running top-k, keep the weakest retained item
+at the head of a heap of size k so you can replace it when a better candidate
+arrives.
+[Java 25 PriorityQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/PriorityQueue.html)
+[Heap exercises](../algorithms/03-heap-solutions.md)
 
 ---
 
@@ -432,6 +546,31 @@ Useful factory methods worth keeping ready:
 
 ---
 
+The same shallow-copy rule applies to sets and maps. The `of` and
+`copyOf` factories reject nulls. `Set.of` and `Map.of` reject duplicate
+elements or keys respectively. `Set.copyOf` collapses duplicates.
+`Set.copyOf` and `Map.copyOf` give no iteration-order guarantee. When the
+map's encounter order is part of the contract, take a private ordered
+copy and expose it through an unmodifiable wrapper.
+
+```java
+SequencedMap<String, String> snapshot =
+    Collections.unmodifiableSequencedMap(new LinkedHashMap<>(source));
+```
+
+```kotlin
+val snapshot: java.util.SequencedMap<String, String> =
+    java.util.Collections.unmodifiableSequencedMap(LinkedHashMap(source))
+```
+
+Java's `SequencedMap` makes encounter order and both ends available to the
+caller. Choose `NavigableMap` if the contract also requires range queries.
+In Kotlin, a read-only collection interface can still point to a mutable
+collection owned elsewhere. Establish who can write and whether the
+caller needs a stable result before choosing the API type.
+[Java 25 Map](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html)
+[Java 25 Collections](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html)
+
 ## 10. Why `BigDecimal` For Money
 
 Money logic usually wants exact decimal behavior, explicit rounding, and stable
@@ -550,6 +689,28 @@ The important part is still the data-shape decision.
 - `BigDecimal` for exact decimal business values such as money
 - return `List`, `Set`, `Map`, not concrete mutable implementation types
 - copy at boundaries when mutation should stop there
+
+### Apply the same choices in a design review
+
+- **Catalog response.** Build an ordered list to render the response and a
+  map by SKU for repeated lookups. If both describe the same catalog,
+  publish them from one immutable snapshot so callers see the same version.
+- **Availability by date.** Use a sorted map for in-process date ranges.
+  Multiple offers on the same day need a bucket per date or a composite key.
+  Use a durable index when the datastore owns the query.
+- **Export workers.** Decide pending capacity, maximum active work, what
+  happens on saturation, and which ordering the customer observes. Ask
+  what happens to accepted jobs if the process exits.
+  [Concurrent collection choice](./02-java-concurrency-and-jmm.md#6-concurrent-collections)
+
+In another language, carry over the operation and the guarantee. Check
+whether its map guarantees insertion order, its slice or list is a view,
+and its queue can reject or wait when full. Also check whether a
+read-only type prevents all writers or just limits the current caller.
+
+[Practise collection selection with Java 25 solutions](../../labs/java-modern-features/collections-exercises.md).
+
+[Data structures for system design](./10-data-structures-for-system-design.md) covers dependency graphs, tries, circular buffers, and bitmaps.
 
 ## 14. Further Reading
 
