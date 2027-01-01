@@ -298,3 +298,24 @@ positive results in the authoritative store when exactness matters.
 Coverage also matters if the filter lags writes.
 [Java 25 BitSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/BitSet.html) ·
 [Bloom filters in username availability](../system-design/username-availability.md#4-add-a-bloom-filter-if-reads-become-a-bottleneck)
+
+## Estimate counts when the exact set is too large
+
+Consider a stream of search events. An exact set gives you both unique
+visitors and the visitor IDs. An exact map from term to count gives you
+each term's frequency. If the memory cost is too high, choose the sketch
+by the question you need to answer.
+
+| Question | Structure | What the answer means |
+| --- | --- | --- |
+| Could this visitor already be in the indexed population? | Bloom filter | Possible membership. Verify positive results if correctness depends on exact membership. |
+| How many distinct visitors appeared this hour? | HyperLogLog | Estimated cardinality. Keep a consistent visitor identity and window definition. |
+| How often did this particular search term occur? | Count-Min Sketch | Estimated frequency for a supplied term. With nonnegative increments and counters that do not overflow, collisions can overcount. |
+
+For example, use HyperLogLog for the dashboard's unique visitor estimate
+and a Count-Min Sketch to check frequencies for terms from an existing
+candidate list. If the feature must discover the most frequent terms,
+keep candidates separately. Compare estimates with exact results on a
+small representative sample before setting an acceptable error budget.
+[Redis HyperLogLog](https://redis.io/docs/latest/develop/data-types/probabilistic/hyperloglogs/) ·
+[Redis Count-Min Sketch](https://redis.io/docs/latest/develop/data-types/probabilistic/count-min-sketch/)

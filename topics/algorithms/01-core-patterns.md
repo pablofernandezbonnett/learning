@@ -45,6 +45,21 @@ A heap helps when the next smallest or largest item matters repeatedly. It does 
 
 Dynamic programming helps when the same well-defined state is reached through different paths. Define the state, base case, transition, and computation order first. A greedy choice is valid only if you can justify why that local choice cannot block a better final result.
 
+## Check Time and Memory Against the Constraints
+
+Turn the asymptotic expression into an estimate before committing to a
+pattern. With 5,000 elements, every unordered pair is about 12.5 million
+pairs. A full 5,000-by-5,000 table of 32-bit values uses about 100 MB
+before overhead. If you only need the previous row, rolling two rows
+can reduce the space to O(n) while keeping O(n²) time.
+
+For an input of a billion **explicit** values, a requirement to inspect
+each value still costs a full scan. For an **implicit** range of that
+size, binary search can check about 30 candidates when the predicate
+changes from false to true at most once. Multiply by the cost of one
+check and account for all test cases, allocations, and input parsing.
+Use the estimate to rule out obvious mismatches, then measure close calls.
+
 ## Practical Loop
 
 1. Explain the problem in plain words and name the invariant.

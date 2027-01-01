@@ -139,6 +139,31 @@ The opaque cursor in the API represents the last sort key, 104 in this
 example. Order 106 is ahead of that cursor. A fresh first-page request can
 show it. Keep the same filters and sort order across pages.
 
+#### Resume after a timestamp tie
+
+A page ends at `(created_at, id) = (12:00, 8)`. If `(12:00, 7)` is
+still unread and both keys sort descending, a timestamp-only boundary
+would skip it. Use both non-null keys in the opaque cursor. For a
+tenant-scoped PostgreSQL feed, the continuation can use this query.
+
+```sql
+SELECT id, created_at
+FROM orders
+WHERE tenant_id = :tenant_id
+  AND (created_at, id) < (:last_created_at, :last_id)
+ORDER BY created_at DESC, id DESC
+LIMIT :page_size;
+```
+
+Here colon-prefixed names are application bind parameters. Try an index
+on `(tenant_id, created_at DESC, id DESC)` and verify the plan on realistic
+data. The opaque token is the client contract. The tuple comparison is
+the database seek. Keep authorization and the original filter scope on
+every page. A mutable sort key can still move a record across the
+boundary during traversal. [PostgreSQL row comparisons](https://www.postgresql.org/docs/current/functions-comparisons.html)
+
+[Practise pagination with a timestamp tie](../../labs/sql-query-review/query-and-id-exercises.md#2-continue-a-feed-through-a-timestamp-tie).
+
 Cache only when a slightly old answer is acceptable and the cache cannot mix
 data between callers. Use conditional requests or compression when transfer
 cost warrants them; see [HTTP caching](./09-http-caching-etag-and-compression.md).
